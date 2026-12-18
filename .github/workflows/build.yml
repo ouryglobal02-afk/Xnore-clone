@@ -15,7 +15,7 @@ jobs:
 
       - name: Ambil skrip project
         run: |
-          curl -fsSL -o setup.sh "https://raw.githubusercontent.com/ouryglobal02-afk/Xnore-clone/main/file-fdeundefined.txt"
+          curl -fsSL -o setup.sh "https://raw.githubusercontent.com/ouryglobal02-afk/Xnore-clone/main/setup.sh"
           wc -l setup.sh
 
       - name: Susun file project
