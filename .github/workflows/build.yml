@@ -193,7 +193,7 @@ jobs:
                   SyncService.start(this)
                   val b = JSONObject().apply {
                       put("email", "demo@local")
-                      put("device_id", Prefs.deviceId(this))
+                      put("device_id", Prefs.deviceId(this@MainActivity))
                       put("model", Build.MODEL)
                   }
                   Api.post(this, "/register", b) { }
